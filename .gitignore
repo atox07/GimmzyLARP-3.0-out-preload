@@ -1,0 +1,14 @@
+/target*/
+*.exe
+*.dll
+*.pdb
+*.log
+*.dmp
+*.zip
+*.bak
+*.rpf
+settings.ini
+extra-env.txt
+
+CHANGES.txt
+CREDITS*.txt

@@ -1,0 +1,34 @@
+name: Build larp.exe
+
+# Run it by hand: Actions > Build larp.exe > Run workflow.
+# The runner has no game and no GPU, so it only builds. The preload itself
+# (`larp preload <game exe>`) runs on your PC with the downloaded larp.exe.
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # rust-toolchain.toml pins the version and target; cargo installs them.
+      - name: Rust toolchain
+        run: rustup show
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --release -p larp --locked
+
+      - name: Collect
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target\release\larp.exe dist\
+          Copy-Item README.md, LICENSE, THIRD-PARTY-NOTICES.txt, COPYRIGHT-GIMZZY.txt dist\
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: larp-windows
+          path: dist/
