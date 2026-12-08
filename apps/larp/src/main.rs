@@ -13,6 +13,7 @@ mod effects;
 mod heap_events;
 mod hooks;
 mod inspect;
+mod menu;
 mod mips;
 mod pieces;
 mod preload;
@@ -170,6 +171,10 @@ enum Console {
 }
 
 fn main() -> Result<()> {
+    // GIMZZY: opened with no arguments (a double click): a menu instead of the help text.
+    if std::env::args_os().len() == 1 {
+        return menu::run();
+    }
     // First, while no thread of ours exists and before anything reads a
     // `LARP_` switch: the proven set's defaults for `run` (`defaults.rs`).
     let defaulted = defaults::apply();

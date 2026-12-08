@@ -249,17 +249,20 @@ fn ptr_ok_u16(at: u64) -> bool {
 /// `base` is the mapped title image and no title thread runs yet.
 pub unsafe fn install(blake3_hex: &str, base: usize) {
     let ac_mode = configured_mode();
+    if !blake3_hex.to_ascii_lowercase().starts_with(BUILD_1_0_2_1) {
+        if ac_mode != AutoCenterMode::On {
+            tracing::warn!(
+                "vehicle controls: not for this build, the auto-center switch stays off"
+            );
+        }
+        return;
+    }
+    // GIMZZY: the seat is known whatever the camera's mode (keyboard driving reads it).
+    BASE.store(base, Ordering::Release);
+    AUTO_CENTER_MODE.store(ac_mode as u8, Ordering::Release);
     if ac_mode == AutoCenterMode::On {
         return;
     }
-    if !blake3_hex.to_ascii_lowercase().starts_with(BUILD_1_0_2_1) {
-        tracing::warn!(
-            "vehicle controls: not for this build, the auto-center switch stays off"
-        );
-        return;
-    }
-    BASE.store(base, Ordering::Release);
-    AUTO_CENTER_MODE.store(ac_mode as u8, Ordering::Release);
     // SAFETY: the caller's promise.
     unsafe { install_auto_center(base, ac_mode) };
 }

@@ -210,6 +210,8 @@ struct Bindings {
     sprint: Vec<u8>,
     sprint_mode: SprintMode,
     aim: AimSettings,
+    /// GIMZZY (from Darner): the key that is the handbrake (A) while driving a car.
+    driver_handbrake: u8,
 }
 
 /// Every named key, by the name `bindings.ini` uses (the first of a code is the one written).
@@ -248,7 +250,7 @@ pub(crate) fn key_name(vk: u8) -> String {
 }
 
 fn parse(file: &str) -> Bindings {
-    let mut b = Bindings { buttons: Vec::new(), axes: Default::default(), sensitivity: 0.045, sprint: Vec::new(), sprint_mode: SprintMode::default(), aim: AimSettings::default() };
+    let mut b = Bindings { buttons: Vec::new(), axes: Default::default(), sensitivity: 0.045, sprint: Vec::new(), sprint_mode: SprintMode::default(), aim: AimSettings::default(), driver_handbrake: DEFAULT_HANDBRAKE };
     for (i, line) in file.lines().enumerate() {
         let line = line.split('#').next().unwrap_or("").trim();
         if line.is_empty() {
@@ -287,6 +289,10 @@ fn parse_line(b: &mut Bindings, line: &str) -> Option<()> {
         }
         if out.eq_ignore_ascii_case("SprintMode") {
             b.sprint_mode = SprintMode::parse(input)?;
+            return Some(());
+        }
+        if out.eq_ignore_ascii_case("DriverHandbrake") {
+            b.driver_handbrake = handbrake_key(input.trim())?;
             return Some(());
         }
         if out.eq_ignore_ascii_case("InvertY") {
@@ -678,17 +684,39 @@ pub(super) fn sample(keys: &[KeyState]) -> Option<PadState> {
         _ if is_mouse_button(vk) => swallowed & (1 << vk) == 0 && (latched(vk) || physical & (1 << vk) != 0),
         _ => key_held(keys, vk),
     };
+    // GIMZZY (from Darner): in the driver's seat of a car W and S are the throttle and the brake
+    // (the right and left triggers), as on foot they are the stick; Shift and Ctrl lean (a bike)
+    // instead of sprinting and clicking the stick; the handbrake key (Space) is A, not X.
+    let driving = ui == UiMode::None && crate::vehicle::seat() == crate::vehicle::Seat::Driver;
+    let held = |vk: u8| {
+        if driving && (is_lean_key(vk) || vk == b.driver_handbrake) {
+            false
+        } else {
+            held(vk)
+        }
+    };
     let axes = b.axes.each_ref().map(|keys| u8::from(keys.iter().copied().any(held)) as f32);
     let moving = axes[2..6].iter().any(|a| *a != 0.0);
-    let sprint_wanted = ui == UiMode::None && moving && b.sprint.iter().copied().any(held);
+    let sprint_wanted = ui == UiMode::None && !driving && moving && b.sprint.iter().copied().any(held);
     let sprint_buttons = lock_sprint().step(sprint_wanted, now, b.sprint_mode);
+    let mut buttons = b.buttons.iter().filter(|(vk, _)| held(*vk)).fold(ui_pad.buttons, |v, (_, bit)| v | bit)
+        | sprint_buttons;
+    let (mut left_trigger, mut right_trigger, mut left_y) = (axes[0], axes[1], axes[5] - axes[4]);
+    if driving {
+        left_trigger = left_trigger.max(axes[4]);
+        right_trigger = right_trigger.max(axes[5]);
+        let lean = |sides: [u8; 3]| f32::from(u8::from(keys.iter().any(|k| sides.contains(&k.virtual_key))));
+        left_y = lean([0x10, 0xA0, 0xA1]) - lean([0x11, 0xA2, 0xA3]);
+        if key_held(keys, b.driver_handbrake) {
+            buttons |= A;
+        }
+    }
     Some(PadState {
-        buttons: b.buttons.iter().filter(|(vk, _)| held(*vk)).fold(ui_pad.buttons, |v, (_, bit)| v | bit)
-            | sprint_buttons,
-        left_trigger: axes[0].max(ui_pad.left_trigger),
-        right_trigger: axes[1].max(ui_pad.right_trigger),
+        buttons,
+        left_trigger: left_trigger.max(ui_pad.left_trigger),
+        right_trigger: right_trigger.max(ui_pad.right_trigger),
         left_x: axes[3] - axes[2],
-        left_y: axes[5] - axes[4],
+        left_y,
         // The look keys over the mouse while one is held.
         right_x: if axes[7] - axes[6] != 0.0 { axes[7] - axes[6] } else { m.stick[0] },
         right_y: if axes[9] - axes[8] != 0.0 { axes[9] - axes[8] } else { m.stick[1] },
@@ -699,6 +727,19 @@ pub(super) fn sample(keys: &[KeyState]) -> Option<PadState> {
 /// Whether `vk` is held in `keys`. The poll reports Shift, Ctrl and Alt by
 /// side only (`0xA0`..=`0xA5`, as devices do), so their generic keys
 /// (`0x10`..=`0x12`, the names Shift, Ctrl and Alt) are either side's.
+/// GIMZZY (from Darner's `mnk/vehicle.rs`): Space, the handbrake by default.
+const DEFAULT_HANDBRAKE: u8 = 0x20;
+
+/// `DriverHandbrake` names a keyboard key; Shift and Ctrl are the lean's while driving.
+fn handbrake_key(input: &str) -> Option<u8> {
+    key(input).filter(|&vk| vk >= 0x08 && !matches!(vk, WHEEL_UP | WHEEL_DOWN) && !is_lean_key(vk))
+}
+
+/// Shift and Ctrl, either side or not.
+fn is_lean_key(vk: u8) -> bool {
+    matches!(vk, 0x10 | 0x11 | 0xA0..=0xA3)
+}
+
 fn key_held(keys: &[KeyState], vk: u8) -> bool {
     let sides = match vk {
         0x10 => [0xA0, 0xA1],
